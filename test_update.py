@@ -5,21 +5,29 @@ from update import PACKAGE_ID, SIGNER_SHA256, check_apk_identity, check_immutabl
 
 
 class UpdatePolicyTests(unittest.TestCase):
-    def release(self, tag="v3.1.0", **changes):
+    def release(self, tag="v4.0.0_tailscale1.104.7", **changes):
         release = {
-            "tag_name": tag, "draft": False, "prerelease": False,
-            "assets": [{"name": f"KernelSU-Tailscaled-companion-{tag}.apk",
+            "tag_name": tag, "draft": False, "prerelease": False, "published_at": "2026-11-25T16:31:39Z",
+            "assets": [{"name": f"TailMate-companion-{tag}.apk",
                         "size": 82335, "digest": "sha256:" + "a" * 64,
-                        "browser_download_url": f"https://github.com/bioluks/KernelSU-Tailscaled/releases/download/{tag}/KernelSU-Tailscaled-companion-{tag}.apk"}],
+                        "browser_download_url": f"https://github.com/bioluks/TailMate/releases/download/{tag}/TailMate-companion-{tag}.apk"}],
         }
         release.update(changes)
         return release
 
-    def test_stable_only_and_previous_supported_release(self):
-        releases = [self.release(), self.release("v3.0.0"), self.release("v3.2.0-rc1"),
-                    self.release("v3.2.0", prerelease=True), self.release("v3.3.0", draft=True),
-                    self.release("v2.2.0", assets=[])]
-        self.assertEqual([asset["tag"] for asset in release_assets(releases)], ["v3.0.0", "v3.1.0"])
+    def test_stable_only_from_the_first_tailmate_release(self):
+        releases = [self.release(), self.release("v4.1.0"), self.release("v4.2.0-rc1"),
+                    self.release("v4.2.0", prerelease=True), self.release("v4.3.0", draft=True),
+                    self.release("v3.6.0_tailscale1.104.7", assets=[])]
+        self.assertEqual([asset["tag"] for asset in release_assets(releases)],
+                         ["v4.0.0_tailscale1.104.7", "v4.1.0"])
+
+    def test_added_date_is_the_release_publication_time(self):
+        self.assertEqual(release_assets([self.release()])[0]["published"], 1795624299.0)
+
+    def test_release_without_publication_date_fails(self):
+        with self.assertRaisesRegex(ValueError, "publication date"):
+            release_assets([self.release(published_at=None)])
 
     def test_duplicate_release_identity_fails(self):
         with self.assertRaisesRegex(ValueError, "Duplicate"):
@@ -33,15 +41,16 @@ class UpdatePolicyTests(unittest.TestCase):
 
     def test_replaced_release_bytes_fail(self):
         with self.assertRaisesRegex(ValueError, "Changed"):
-            check_immutable({"3.1.0": "a" * 64}, "3.1.0", "b" * 64)
+            check_immutable({"4.0.0_tailscale1.104.7": "a" * 64}, "4.0.0_tailscale1.104.7", "b" * 64)
 
     def test_package_signer_and_version_are_pinned(self):
-        check_apk_identity((PACKAGE_ID, 30010000, "3.1.0"), SIGNER_SHA256, "v3.1.0")
-        for identity, signer in [(("other.package", 30010000, "3.1.0"), SIGNER_SHA256),
-                                 ((PACKAGE_ID, 30010000, "3.1.0"), "b" * 64),
-                                 ((PACKAGE_ID, 30010000, "3.2.0"), SIGNER_SHA256)]:
+        tag = "v4.0.0_tailscale1.104.7"
+        check_apk_identity((PACKAGE_ID, 40000000, tag[1:]), SIGNER_SHA256, tag)
+        for identity, signer in [(("io.github.bioluks.tailscaled", 40000000, tag[1:]), SIGNER_SHA256),
+                                 ((PACKAGE_ID, 40000000, tag[1:]), "b" * 64),
+                                 ((PACKAGE_ID, 40000000, "4.0.1"), SIGNER_SHA256)]:
             with self.assertRaises(ValueError):
-                check_apk_identity(identity, signer, "v3.1.0")
+                check_apk_identity(identity, signer, tag)
 
     def test_http_and_non_repository_urls_fail(self):
         for url in ("http://github.com/a/b", "https://github.com/a/b?token=secret", "https://github.com/a/b/c"):

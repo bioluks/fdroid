@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Import unchanged stable companion APKs, then build a signed binary F-Droid repo."""
 import argparse
+from datetime import datetime
 import hashlib
 import html
 import importlib.metadata
@@ -17,11 +18,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-PACKAGE_ID = "io.github.bioluks.tailscaled"
+PACKAGE_ID = "com.askingmeric.tailmate"
 SIGNER_SHA256 = "0924bb045985c248e9ddf9e9139e090aeac72446ae94cf41d8896af5dc626ae3"
-STABLE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+# Stable tags carry the bundled engine: v4.0.0_tailscale1.104.7 (no "-": prereleases).
+STABLE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(?:_tailscale\d+\.\d+\.\d+)?$")
+# TailMate (and this package) starts at 4.0.0; older KernelSU-Tailscaled
+# releases used another package and are not part of this repository.
+FIRST_VERSION = (4, 0, 0)
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 ROOT = Path(__file__).resolve().parent
+# Companion package used by KernelSU-Tailscaled (< 4.0.0); only for the one-time switch.
+PREDECESSOR_PACKAGE = "io.github.bioluks.tailscaled"
 
 
 def https_url(value):
@@ -46,7 +53,7 @@ def source_api(source_type, source_url):
 
 
 def request(url, *, api=False):
-    headers = {"User-Agent": "KernelSU-Tailscaled-FDroid/1", "Accept": "application/json" if api else "*/*"}
+    headers = {"User-Agent": "TailMate-FDroid/1", "Accept": "application/json" if api else "*/*"}
     # Never send the GitHub token to APK/CDN/Forgejo URLs.
     if api and urllib.parse.urlsplit(url).netloc == "api.github.com" and os.environ.get("GITHUB_TOKEN"):
         headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
@@ -79,6 +86,21 @@ def fetch_releases(api_url):
         page += 1
 
 
+def published_timestamp(release, tag):
+    # Index "added" dates come from the APK file mtime (--use-date-from-apk);
+    # the release's publication time keeps them stable across daily rebuilds.
+    value = release.get("published_at")
+    if not isinstance(value, str):
+        raise ValueError(f"Missing publication date in {tag}")
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError(f"Invalid publication date in {tag}") from None
+    if moment.tzinfo is None:
+        raise ValueError(f"Publication date without timezone in {tag}")
+    return moment.timestamp()
+
+
 def release_assets(releases):
     assets = []
     seen = set()
@@ -90,12 +112,12 @@ def release_assets(releases):
         if release.get("draft") is not False or release.get("prerelease") is not False or not match:
             continue
         version = tuple(map(int, match.groups()))
-        if version < (3, 0, 0):
-            continue  # Companion APKs began at v3.0.0.
+        if version < FIRST_VERSION:
+            continue
         if tag in seen:
             raise ValueError(f"Duplicate stable release: {tag}")
         seen.add(tag)
-        expected = f"KernelSU-Tailscaled-companion-{tag}.apk"
+        expected = f"TailMate-companion-{tag}.apk"
         apks = [asset for asset in release.get("assets", []) if asset.get("name", "").endswith(".apk")]
         if len(apks) != 1 or apks[0].get("name") != expected:
             raise ValueError(f"Expected exactly one companion APK in {tag}")
@@ -109,7 +131,8 @@ def release_assets(releases):
         url = asset.get("browser_download_url", "")
         https_url(url)
         assets.append({"tag": tag, "version": version, "url": url, "size": size,
-                       "digest": supplied[7:] if supplied else None, "asset": expected})
+                       "digest": supplied[7:] if supplied else None, "asset": expected,
+                       "published": published_timestamp(release, tag)})
     if not assets:
         raise ValueError("No supported stable companion releases found")
     return sorted(assets, key=lambda asset: asset["version"])
@@ -147,6 +170,13 @@ def previous_pins(repo_url, fingerprint, bootstrap, work):
                 raise
             raise ValueError("Refusing bootstrap: signed repository already exists")
         raise
+    if manifest.get("package") == PREDECESSOR_PACKAGE and manifest.get("repo_url") == repo_url:
+        # One-time switch from the KernelSU-Tailscaled companion: prove this run
+        # holds the same repository key, then start the new package without pins.
+        signed, _ = index.download_repo_index_v2(repo_url + "?fingerprint=" + fingerprint)
+        if set(signed.get("packages", {})) != {PREDECESSOR_PACKAGE}:
+            raise ValueError("Previous index package identity mismatch")
+        return {}
     if (manifest.get("package") != PACKAGE_ID or manifest.get("source_url") != work["source_url"]
             or manifest.get("repo_url") != repo_url or not isinstance(manifest.get("releases"), list)):
         raise ValueError("Previous release manifest identity mismatch")
@@ -249,7 +279,10 @@ def build(args):
                 if code in codes:
                     raise ValueError("Duplicate APK versionCode")
                 codes[code] = digest
-                apk.rename(repo / f"{PACKAGE_ID}_{code}.apk")
+                apk = apk.rename(repo / f"{PACKAGE_ID}_{code}.apk")
+                # fdroid update --use-date-from-apk reads the file mtime; without this every
+                # daily rebuild would show all versions as added "now".
+                os.utime(apk, (asset["published"], asset["published"]))
                 observed.add(version)
                 records.append({"tag": asset["tag"], "version_name": version, "version_code": code,
                                 "asset": asset["asset"], "source_url": asset["url"], "sha256": digest,
@@ -286,9 +319,9 @@ def build(args):
             add_url = args.repo_url + "?fingerprint=" + fingerprint
             (site / "index.html").write_text(
                 '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-                '<title>KernelSU-Tailscaled F-Droid repository</title><h1>KernelSU-Tailscaled companion</h1>'
+                '<title>TailMate F-Droid repository</title><h1>TailMate companion</h1>'
                 '<p>Independent, stable-only binary repository. Not the official F-Droid repository.</p>'
-                '<p>Optional companion: requires root and the separately installed KernelSU-Tailscaled module.</p>'
+                '<p>Optional companion: requires root and the separately installed TailMate module.</p>'
                 f'<p><a href="{html.escape(add_url, quote=True)}">Add repository to F-Droid</a></p>'
                 f'<p>Repository SHA-256 fingerprint: <code>{fingerprint}</code></p>'
                 f'<p><a href="{html.escape(args.source_url, quote=True)}">Source and release/build provenance</a> · '
@@ -304,7 +337,7 @@ def build(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-type", choices=("github", "forgejo"), default="github")
-    parser.add_argument("--source-url", default="https://github.com/bioluks/KernelSU-Tailscaled")
+    parser.add_argument("--source-url", default="https://github.com/bioluks/TailMate")
     parser.add_argument("--repo-url", default="https://bioluks.github.io/fdroid/repo")
     parser.add_argument("--output", type=Path, default=Path("_site"), help="Absent/empty public output directory")
     parser.add_argument("--bootstrap", action="store_true", help="Allow absent prior indexes on FIRST publication only")

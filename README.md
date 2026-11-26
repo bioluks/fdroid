@@ -1,7 +1,7 @@
-# KernelSU-Tailscaled F-Droid repository
+# TailMate F-Droid repository
 
 Independent **stable-only binary repository** for the optional
-[KernelSU-Tailscaled Android companion](https://github.com/bioluks/KernelSU-Tailscaled).
+[TailMate Android companion](https://github.com/bioluks/TailMate).
 This repository is independently managed, not a fork or automatic mirror.
 
 ## Add to F-Droid
@@ -11,7 +11,7 @@ This repository is independently managed, not a fork or automatic mirror.
 - Repository: `https://bioluks.github.io/fdroid/repo`
 - Repository signing-certificate SHA-256:
   `5D8E267599C867F92FF842FF9C5AA056482A9EEE65B87257686248D57A8AF84A`
-- App: `io.github.bioluks.tailscaled`
+- App: `com.askingmeric.tailmate`
 - App signing-certificate SHA-256:
   `0924bb045985c248e9ddf9e9139e090aeac72446ae94cf41d8896af5dc626ae3`
 
@@ -19,14 +19,14 @@ The repository certificate authenticates indexes; the separate app certificate
 is the existing developer APK signer. APKs are never rebuilt or re-signed here.
 
 **The companion is optional and requires a rooted Android device plus the
-separately installed KernelSU-Tailscaled module.** It is not a standalone VPN
+separately installed TailMate module.** It is not a standalone VPN
 and does not install the module. Obtain the matching module ZIP from the
-[source project's stable releases](https://github.com/bioluks/KernelSU-Tailscaled/releases).
+[source project's stable releases](https://github.com/bioluks/TailMate/releases).
 
 This is **not the official F-Droid repository**. These are unchanged
 upstream developer-signed release binaries, not official F-Droid source builds
 or an endorsement by F-Droid, Tailscale, or KernelSU. Source, release notes and
-[build/release workflow provenance](https://github.com/bioluks/KernelSU-Tailscaled/actions/workflows/release.yml)
+[build/release workflow provenance](https://github.com/bioluks/TailMate/actions/workflows/release.yml)
 remain in the source project. Published byte hashes and source asset links are
 recorded in [`repo/releases.json`](https://bioluks.github.io/fdroid/repo/releases.json).
 
@@ -38,16 +38,20 @@ source/configuration changes land on `main`, or via manual dispatch. It uses
 `apksigner` to:
 
 1. Read this host's source releases, rejecting drafts and prereleases. Stable
-   tags must be `vMAJOR.MINOR.PATCH`; the companion stream begins at `v3.0.0`.
+   tags are `vMAJOR.MINOR.PATCH`, optionally with the bundled engine suffix
+   (`v4.0.0_tailscale1.104.7`); the TailMate stream begins at `v4.0.0`.
+   KernelSU-Tailscaled releases used another package and are not imported.
 2. Download the original companion APK, validate the supplied GitHub SHA-256
    digest when present, its size, valid APK signature, package ID, pinned app
    signer, matching version name and increasing version codes.
 3. Reject changed bytes for any approved/published version and disappearance
-   of a previously published stable release. Initial approved v3.0.0/v3.1.0
-   hashes are committed in `approved-releases.json`; later pins are read from
-   the published manifest and authenticated against the signed v2 index using
+   of a previously published stable release. The approved 4.0.0 hash is
+   committed in `approved-releases.json`; later pins are read from the
+   published manifest and authenticated against the signed v2 index using
    this repository's certificate fingerprint.
-4. Generate signed F-Droid v1 (`index-v1.jar`) and v2 (`entry.jar` plus
+4. Stamp each APK with its release's publication time, so the client shows the
+   real release date instead of the time of the latest daily rebuild.
+5. Generate signed F-Droid v1 (`index-v1.jar`) and v2 (`entry.jar` plus
    `index-v2.json`) indexes. Only the generated public site is uploaded as a
    Pages artifact. GitHub Pages publishes it; generated APKs/indexes do not
    enter the source branch.
@@ -100,7 +104,7 @@ separate repository certificate, without fetching any GitHub releases:
 ```sh
 .venv/bin/python update.py \
   --source-type forgejo \
-  --source-url https://git.dreamscape.one/execd/KernelSU-Tailscaled \
+  --source-url https://git.dreamscape.one/execd/TailMate \
   --repo-url https://git.dreamscape.one/execd/fdroid/raw/branch/site/repo \
   --output /private/path/to/new-forgejo-site
 ```

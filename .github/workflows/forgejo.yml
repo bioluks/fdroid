@@ -50,7 +50,7 @@ jobs:
           printf '%s' "$FDROID_KEYSTORE_BASE64" | base64 --decode > "$FDROID_KEYSTORE"
           unset FDROID_KEYSTORE_BASE64
           python source/update.py --source-type forgejo \
-            --source-url https://git.dreamscape.one/execd/KernelSU-Tailscaled \
+            --source-url https://git.dreamscape.one/execd/TailMate \
             --repo-url https://git.dreamscape.one/execd/fdroid/raw/branch/site/repo \
             --output "$RUNNER_TEMP/forgejo-site"
       - name: Publish only generated public files to Forgejo

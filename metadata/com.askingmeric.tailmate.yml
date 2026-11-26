@@ -1,0 +1,20 @@
+Categories:
+  - Connectivity
+License: BSD-3-Clause
+Name: TailMate
+Summary: 'Companion for the TailMate root module: native Tailscale without the VPN slot'
+Description: |-
+  Native controls, module status, logs, Android sharing and Taildrop integration
+  for the separately installed TailMate root module (formerly KernelSU-Tailscaled).
+
+  This optional companion requires a rooted device and the TailMate module. It
+  is not a standalone VPN and does not install the module.
+
+  This independent binary repository redistributes unchanged developer-signed
+  stable release APKs. The same APKs are expected on f-droid.org with the same
+  signature, so either source can update the other.
+RequiresRoot: true
+AllowedAPKSigningKeys:
+  - 0924bb045985c248e9ddf9e9139e090aeac72446ae94cf41d8896af5dc626ae3
+AutoUpdateMode: None
+UpdateCheckMode: None

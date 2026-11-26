@@ -1,7 +1,7 @@
 # fdroidserver 2.4.5; updater writes config.yml only in a private temporary directory.
-repo_name: KernelSU-Tailscaled companion
+repo_name: TailMate companion
 repo_description: >-
-  Independent stable-only binary repository for the optional KernelSU-Tailscaled
+  Independent stable-only binary repository for the optional TailMate
   companion. Requires root and the separately installed module. Original
   developer-signed release APKs; not built or endorsed by official F-Droid.
 archive_older: 0
