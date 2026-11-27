@@ -19,12 +19,15 @@ import urllib.parse
 import urllib.request
 
 PACKAGE_ID = "com.askingmeric.tailmate"
-SIGNER_SHA256 = "0924bb045985c248e9ddf9e9139e090aeac72446ae94cf41d8896af5dc626ae3"
-# Stable tags carry the bundled engine: v4.0.0_tailscale1.104.7 (no "-": prereleases).
+SIGNER_SHA256 = "3e3238fa4a9ecbcfb5c4bb6b3e7166ad5af3b6e667b02b2015e3cc966d9cd089"
+# Stable tags carry the bundled engine: v4.0.1_tailscale1.104.7 (no "-": prereleases).
 STABLE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(?:_tailscale\d+\.\d+\.\d+)?$")
-# TailMate (and this package) starts at 4.0.0; older KernelSU-Tailscaled
-# releases used another package and are not part of this repository.
-FIRST_VERSION = (4, 0, 0)
+# 4.0.1 is the first release signed with the TailMate key. Older releases used
+# another package or the previous signing key and are not part of this repository.
+FIRST_VERSION = (4, 0, 1)
+# Published here once, signed with the previous key; dropped deliberately when the
+# signing key changed. Only these exact version/hash pairs may disappear.
+RETIRED = {"4.0.0_tailscale1.104.7": "2bca4cdf831546cffdd7d944cd843423c23e47e1574ce2175791ad1bd3d1ff85"}
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 ROOT = Path(__file__).resolve().parent
 # Companion package used by KernelSU-Tailscaled (< 4.0.0); only for the one-time switch.
@@ -196,8 +199,10 @@ def previous_pins(repo_url, fingerprint, bootstrap, work):
         if version in pins:
             raise ValueError("Duplicate previous version")
         pins[version] = digest
-    if len(pins) != len(versions) or not pins:
+    if len(pins) != len(versions):
         raise ValueError("Incomplete previous release manifest")
+    # Retired releases may leave; any other previously published release must stay.
+    pins = {version: digest for version, digest in pins.items() if RETIRED.get(version) != digest}
     return pins
 
 

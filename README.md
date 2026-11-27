@@ -13,7 +13,8 @@ This repository is independently managed, not a fork or automatic mirror.
   `5D8E267599C867F92FF842FF9C5AA056482A9EEE65B87257686248D57A8AF84A`
 - App: `com.askingmeric.tailmate`
 - App signing-certificate SHA-256:
-  `0924bb045985c248e9ddf9e9139e090aeac72446ae94cf41d8896af5dc626ae3`
+  `3e3238fa4a9ecbcfb5c4bb6b3e7166ad5af3b6e667b02b2015e3cc966d9cd089`
+  (`CN=TailMate, O=Meriç Aşkın`, from 4.0.1)
 
 The repository certificate authenticates indexes; the separate app certificate
 is the existing developer APK signer. APKs are never rebuilt or re-signed here.
@@ -39,15 +40,16 @@ source/configuration changes land on `main`, or via manual dispatch. It uses
 
 1. Read this host's source releases, rejecting drafts and prereleases. Stable
    tags are `vMAJOR.MINOR.PATCH`, optionally with the bundled engine suffix
-   (`v4.0.0_tailscale1.104.7`); the TailMate stream begins at `v4.0.0`.
+   (`v4.0.1_tailscale1.104.7`); the stream begins at `v4.0.1`, the first
+   release signed with the TailMate key. 4.0.0 (previous key) was published
+   briefly and is retired by exact hash (`RETIRED` in `update.py`);
    KernelSU-Tailscaled releases used another package and are not imported.
 2. Download the original companion APK, validate the supplied GitHub SHA-256
    digest when present, its size, valid APK signature, package ID, pinned app
    signer, matching version name and increasing version codes.
 3. Reject changed bytes for any approved/published version and disappearance
-   of a previously published stable release. The approved 4.0.0 hash is
-   committed in `approved-releases.json`; later pins are read from the
-   published manifest and authenticated against the signed v2 index using
+   of a previously published stable release. Hashes can be pre-approved in
+   `approved-releases.json`; pins are read from the published manifest and authenticated against the signed v2 index using
    this repository's certificate fingerprint.
 4. Stamp each APK with its release's publication time, so the client shows the
    real release date instead of the time of the latest daily rebuild.

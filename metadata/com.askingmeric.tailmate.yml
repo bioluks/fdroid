@@ -15,6 +15,6 @@ Description: |-
   signature, so either source can update the other.
 RequiresRoot: true
 AllowedAPKSigningKeys:
-  - 0924bb045985c248e9ddf9e9139e090aeac72446ae94cf41d8896af5dc626ae3
+  - 3e3238fa4a9ecbcfb5c4bb6b3e7166ad5af3b6e667b02b2015e3cc966d9cd089
 AutoUpdateMode: None
 UpdateCheckMode: None

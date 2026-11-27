@@ -1,11 +1,13 @@
 """Run with: python -m unittest -v"""
 import unittest
 
-from update import PACKAGE_ID, SIGNER_SHA256, check_apk_identity, check_immutable, release_assets, source_api
+from update import PACKAGE_ID, RETIRED, SIGNER_SHA256, check_apk_identity, check_immutable, release_assets, source_api
+
+TAG = "v4.0.1_tailscale1.104.7"
 
 
 class UpdatePolicyTests(unittest.TestCase):
-    def release(self, tag="v4.0.0_tailscale1.104.7", **changes):
+    def release(self, tag=TAG, **changes):
         release = {
             "tag_name": tag, "draft": False, "prerelease": False, "published_at": "2026-11-25T16:31:39Z",
             "assets": [{"name": f"TailMate-companion-{tag}.apk",
@@ -15,12 +17,15 @@ class UpdatePolicyTests(unittest.TestCase):
         release.update(changes)
         return release
 
-    def test_stable_only_from_the_first_tailmate_release(self):
+    def test_stable_only_from_the_first_tailmate_key_release(self):
         releases = [self.release(), self.release("v4.1.0"), self.release("v4.2.0-rc1"),
                     self.release("v4.2.0", prerelease=True), self.release("v4.3.0", draft=True),
+                    self.release("v4.0.0_tailscale1.104.7"),
                     self.release("v3.6.0_tailscale1.104.7", assets=[])]
-        self.assertEqual([asset["tag"] for asset in release_assets(releases)],
-                         ["v4.0.0_tailscale1.104.7", "v4.1.0"])
+        self.assertEqual([asset["tag"] for asset in release_assets(releases)], [TAG, "v4.1.0"])
+
+    def test_only_the_old_key_4_0_0_release_is_retired(self):
+        self.assertEqual(set(RETIRED), {"4.0.0_tailscale1.104.7"})
 
     def test_added_date_is_the_release_publication_time(self):
         self.assertEqual(release_assets([self.release()])[0]["published"], 1795624299.0)
@@ -41,16 +46,16 @@ class UpdatePolicyTests(unittest.TestCase):
 
     def test_replaced_release_bytes_fail(self):
         with self.assertRaisesRegex(ValueError, "Changed"):
-            check_immutable({"4.0.0_tailscale1.104.7": "a" * 64}, "4.0.0_tailscale1.104.7", "b" * 64)
+            check_immutable({TAG[1:]: "a" * 64}, TAG[1:], "b" * 64)
 
     def test_package_signer_and_version_are_pinned(self):
-        tag = "v4.0.0_tailscale1.104.7"
-        check_apk_identity((PACKAGE_ID, 40000000, tag[1:]), SIGNER_SHA256, tag)
-        for identity, signer in [(("io.github.bioluks.tailscaled", 40000000, tag[1:]), SIGNER_SHA256),
-                                 ((PACKAGE_ID, 40000000, tag[1:]), "b" * 64),
-                                 ((PACKAGE_ID, 40000000, "4.0.1"), SIGNER_SHA256)]:
+        check_apk_identity((PACKAGE_ID, 40000100, TAG[1:]), SIGNER_SHA256, TAG)
+        old_key = "0924bb045985c248e9ddf9e9139e090aeac72446ae94cf41d8896af5dc626ae3"
+        for identity, signer in [(("io.github.bioluks.tailscaled", 40000100, TAG[1:]), SIGNER_SHA256),
+                                 ((PACKAGE_ID, 40000100, TAG[1:]), old_key),
+                                 ((PACKAGE_ID, 40000100, "4.0.2"), SIGNER_SHA256)]:
             with self.assertRaises(ValueError):
-                check_apk_identity(identity, signer, tag)
+                check_apk_identity(identity, signer, TAG)
 
     def test_http_and_non_repository_urls_fail(self):
         for url in ("http://github.com/a/b", "https://github.com/a/b?token=secret", "https://github.com/a/b/c"):
