@@ -1,0 +1,17 @@
+Categories:
+  - Connectivity
+  - System
+License: MPL-2.0
+Name: Storky
+Summary: Mobile client for ISC Stork and Kea DHCP monitoring
+Description: |-
+  Connect to an ISC Stork server to monitor Kea DHCP leases, reservations,
+  subnets, high availability and events. Includes multiple server profiles,
+  an offline MAC barcode scanner and Android background alerts.
+
+  Storky does not require root. This independent binary repository serves
+  the unchanged developer-signed APKs, not official F-Droid builds.
+AllowedAPKSigningKeys:
+  - d8397a18056b26686d2d8b1f3a08dce0a8b70f16998bc8d713c51844a8bace1b
+AutoUpdateMode: None
+UpdateCheckMode: None

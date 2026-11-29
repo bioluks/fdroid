@@ -1,7 +1,10 @@
 """Run with: python -m unittest -v"""
 import unittest
 
-from update import PACKAGE_ID, RETIRED, SIGNER_SHA256, check_apk_identity, check_immutable, release_assets, source_api
+from update import (
+    PACKAGE_ID, RETIRED, SIGNER_SHA256, STORKY_ABIS, STORKY_ID, STORKY_SIGNER,
+    check_apk_identity, check_immutable, release_assets, signed_pins, source_api,
+)
 
 TAG = "v4.0.1_tailscale1.104.7"
 
@@ -61,6 +64,43 @@ class UpdatePolicyTests(unittest.TestCase):
         for url in ("http://github.com/a/b", "https://github.com/a/b?token=secret", "https://github.com/a/b/c"):
             with self.assertRaises(ValueError):
                 source_api("github", url)
+
+
+class StorkyPolicyTests(unittest.TestCase):
+    def release(self):
+        return {
+            "tag_name": "v0.1.0", "draft": False, "prerelease": False,
+            "published_at": "2026-11-28T21:31:39Z",
+            "assets": [
+                {"name": f"storky-0.1.0-{abi}.apk", "size": 20000000,
+                 "browser_download_url": f"https://github.com/bioluks/storky/releases/download/v0.1.0/storky-0.1.0-{abi}.apk"}
+                for abi in STORKY_ABIS
+            ],
+        }
+
+    def test_requires_one_apk_per_supported_abi(self):
+        release = self.release()
+        self.assertEqual({a["abi"] for a in release_assets([release], storky=True)}, set(STORKY_ABIS))
+        release["assets"][-1] = release["assets"][0]
+        with self.assertRaisesRegex(ValueError, "Unexpected APK assets"):
+            release_assets([release], storky=True)
+
+    def test_rejects_swapped_abi_version_codes(self):
+        with self.assertRaisesRegex(ValueError, "versionCode"):
+            check_apk_identity((STORKY_ID, 4001, "0.1.0"), STORKY_SIGNER, "v0.1.0", abi="arm64-v8a")
+
+    def test_signed_history_authenticates_every_variant(self):
+        variants = [(1001, "a" * 64), (2001, "b" * 64), (4001, "c" * 64)]
+        signed = {digest: {"manifest": {"versionName": "0.1.0", "versionCode": code},
+                           "file": {"sha256": digest}} for code, digest in variants}
+        releases = [{"version_name": "0.1.0", "version_code": code, "sha256": digest}
+                    for code, digest in variants]
+        self.assertEqual(signed_pins(releases, signed, by_code=True)[("0.1.0", 2001)], "b" * 64)
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            signed_pins(releases[:-1], signed, by_code=True)
+        releases[0]["version_code"] = 2001
+        with self.assertRaisesRegex(ValueError, "does not match signed index"):
+            signed_pins(releases, signed, by_code=True)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import unchanged stable companion APKs, then build a signed binary F-Droid repo."""
+"""Import unchanged stable APKs, then build a signed binary F-Droid repo."""
 import argparse
 from datetime import datetime
 import hashlib
@@ -32,6 +32,21 @@ SHA256 = re.compile(r"^[0-9a-f]{64}$")
 ROOT = Path(__file__).resolve().parent
 # Companion package used by KernelSU-Tailscaled (< 4.0.0); only for the one-time switch.
 PREDECESSOR_PACKAGE = "io.github.bioluks.tailscaled"
+STORKY_ID = "com.askingmeric.storky"
+STORKY_SIGNER = "d8397a18056b26686d2d8b1f3a08dce0a8b70f16998bc8d713c51844a8bace1b"
+STORKY_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+STORKY_ABIS = {"armeabi-v7a": 1000, "arm64-v8a": 2000, "x86_64": 4000}
+STORKY_APPROVED = {
+    ("0.1.0", 1001): "fd99138e81d9006de976ed5638ed2662290428df7bed2bb00dccb437e306d785",
+    ("0.1.0", 2001): "2eeb1fee3b50240338f943d3d2ed3f4be1e5b6d3d9021b5799294bb34c1296e8",
+    ("0.1.0", 4001): "d09e1f8281660bb95ad50f4b7cfa88248e08444fb68a3b67d88bcad9c697a226",
+}
+
+
+def storky_source(source_type):
+    if source_type == "github":
+        return "https://github.com/bioluks/storky"
+    return "https://git.dreamscape.one/execd/storky"
 
 
 def https_url(value):
@@ -104,40 +119,44 @@ def published_timestamp(release, tag):
     return moment.timestamp()
 
 
-def release_assets(releases):
+def release_assets(releases, *, storky=False):
     assets = []
     seen = set()
     for release in releases:
         if not isinstance(release, dict):
             raise ValueError("Invalid release record")
         tag = release.get("tag_name", "")
-        match = STABLE_TAG.fullmatch(tag)
+        match = (STORKY_TAG if storky else STABLE_TAG).fullmatch(tag)
         if release.get("draft") is not False or release.get("prerelease") is not False or not match:
             continue
         version = tuple(map(int, match.groups()))
-        if version < FIRST_VERSION:
+        if version < ((0, 1, 0) if storky else FIRST_VERSION):
             continue
         if tag in seen:
             raise ValueError(f"Duplicate stable release: {tag}")
         seen.add(tag)
-        expected = f"TailMate-companion-{tag}.apk"
+        names = ({f"storky-{tag[1:]}-{abi}.apk": abi for abi in STORKY_ABIS} if storky
+                 else {f"TailMate-companion-{tag}.apk": None})
         apks = [asset for asset in release.get("assets", []) if asset.get("name", "").endswith(".apk")]
-        if len(apks) != 1 or apks[0].get("name") != expected:
-            raise ValueError(f"Expected exactly one companion APK in {tag}")
-        asset = apks[0]
-        size = asset.get("size")
-        if type(size) is not int or size <= 0:
-            raise ValueError(f"Invalid APK size in {tag}")
-        supplied = asset.get("digest")
-        if supplied and (not isinstance(supplied, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", supplied)):
-            raise ValueError(f"Unsupported APK digest in {tag}")
-        url = asset.get("browser_download_url", "")
-        https_url(url)
-        assets.append({"tag": tag, "version": version, "url": url, "size": size,
-                       "digest": supplied[7:] if supplied else None, "asset": expected,
-                       "published": published_timestamp(release, tag)})
+        if len(apks) != len(names) or {asset["name"] for asset in apks} != set(names):
+            raise ValueError(f"Unexpected APK assets in {tag}: expected {', '.join(names)}")
+        published = published_timestamp(release, tag)
+        for asset in apks:
+            size = asset.get("size")
+            if type(size) is not int or size <= 0:
+                raise ValueError(f"Invalid APK size in {tag}")
+            supplied = asset.get("digest")
+            if supplied is not None and (not isinstance(supplied, str) or not supplied.startswith("sha256:")
+                                         or not SHA256.fullmatch(supplied[7:])):
+                raise ValueError(f"Unsupported APK digest in {tag}")
+            url = asset.get("browser_download_url", "")
+            https_url(url)
+            name = asset["name"]
+            assets.append({"tag": tag, "version": version, "url": url, "size": size,
+                           "digest": supplied[7:] if supplied else None, "asset": name,
+                           "published": published, "abi": names[name]})
     if not assets:
-        raise ValueError("No supported stable companion releases found")
+        raise ValueError("No supported stable APK releases found")
     return sorted(assets, key=lambda asset: asset["version"])
 
 
@@ -146,12 +165,15 @@ def check_immutable(pins, version, digest):
         raise ValueError(f"Changed bytes for existing release {version}")
 
 
-def check_apk_identity(identity, signer, tag):
+def check_apk_identity(identity, signer, tag, *, abi=None):
     package, code, version = identity
-    if package != PACKAGE_ID or signer != SIGNER_SHA256:
+    expected_id, expected_signer = (STORKY_ID, STORKY_SIGNER) if abi else (PACKAGE_ID, SIGNER_SHA256)
+    if package != expected_id or signer != expected_signer:
         raise ValueError(f"Unexpected package/signing certificate in {tag}")
     if type(code) is not int or code <= 0 or version != tag[1:]:
         raise ValueError(f"APK version does not match stable release {tag}")
+    if abi is not None and not 1 <= code - STORKY_ABIS[abi] < 1000:
+        raise ValueError(f"APK versionCode does not match {abi} in {tag}")
 
 
 def previous_pins(repo_url, fingerprint, bootstrap, work):
@@ -169,7 +191,7 @@ def previous_pins(repo_url, fingerprint, bootstrap, work):
                     pass
             except urllib.error.HTTPError as entry_error:
                 if entry_error.code == 404:
-                    return {}
+                    return {}, {}
                 raise
             raise ValueError("Refusing bootstrap: signed repository already exists")
         raise
@@ -179,31 +201,77 @@ def previous_pins(repo_url, fingerprint, bootstrap, work):
         signed, _ = index.download_repo_index_v2(repo_url + "?fingerprint=" + fingerprint)
         if set(signed.get("packages", {})) != {PREDECESSOR_PACKAGE}:
             raise ValueError("Previous index package identity mismatch")
-        return {}
+        return {}, {}
     if (manifest.get("package") != PACKAGE_ID or manifest.get("source_url") != work["source_url"]
             or manifest.get("repo_url") != repo_url or not isinstance(manifest.get("releases"), list)):
         raise ValueError("Previous release manifest identity mismatch")
     # The public manifest records tag identity; a verified signed index authorizes
     # every hash. A modified web manifest cannot silently bless replacement bytes.
     signed, _ = index.download_repo_index_v2(repo_url + "?fingerprint=" + fingerprint)
-    if set(signed.get("packages", {})) != {PACKAGE_ID}:
+    storky = manifest.get("storky")
+    if storky is not None and (not isinstance(storky, dict) or storky.get("source_url") != work["storky_source"]
+                               or not isinstance(storky.get("releases"), list)):
+        raise ValueError("Previous Storky manifest identity mismatch")
+    packages = signed.get("packages", {})
+    expected = {PACKAGE_ID, STORKY_ID} if storky is not None else {PACKAGE_ID}
+    if set(packages) != expected:
         raise ValueError("Previous index package identity mismatch")
-    versions = signed["packages"][PACKAGE_ID]["versions"]
+    pins = signed_pins(manifest["releases"], packages[PACKAGE_ID]["versions"])
+    pins = {version: digest for version, digest in pins.items() if RETIRED.get(version) != digest}
+    storky_pins = signed_pins(storky["releases"], packages[STORKY_ID]["versions"], by_code=True) if storky is not None else {}
+    return pins, storky_pins
+
+
+def signed_pins(releases, versions, *, by_code=False):
     pins = {}
-    for release in manifest["releases"]:
+    for release in releases:
         digest = release["sha256"]
         version = release["version_name"]
+        code = release["version_code"]
         entry = versions.get(digest)
-        if not entry or entry["manifest"]["versionName"] != version or entry["file"]["sha256"] != digest:
+        if (not entry or entry["manifest"]["versionName"] != version
+                or entry["manifest"]["versionCode"] != code or entry["file"]["sha256"] != digest):
             raise ValueError("Previous manifest does not match signed index")
-        if version in pins:
+        key = (version, code) if by_code else version
+        if key in pins:
             raise ValueError("Duplicate previous version")
-        pins[version] = digest
-    if len(pins) != len(versions):
+        pins[key] = digest
+    if set(pins.values()) != set(versions):
         raise ValueError("Incomplete previous release manifest")
-    # Retired releases may leave; any other previously published release must stay.
-    pins = {version: digest for version, digest in pins.items() if RETIRED.get(version) != digest}
     return pins
+
+
+def import_apks(common, repo, source_type, source_url, pins, *, storky=False):
+    package, signer = (STORKY_ID, STORKY_SIGNER) if storky else (PACKAGE_ID, SIGNER_SHA256)
+    records, codes, observed, latest = [], set(), set(), {}
+    for asset in release_assets(fetch_releases(source_api(source_type, source_url)), storky=storky):
+        apk = repo / asset["asset"]
+        if asset["url"] != f"{source_url}/releases/download/{asset['tag']}/{asset['asset']}":
+            raise ValueError("APK download URL is not the expected release asset")
+        digest, size = download(asset["url"], apk)
+        if size != asset["size"] or (asset["digest"] and digest != asset["digest"]):
+            raise ValueError(f"Release size/digest mismatch: {asset['tag']}")
+        if not common.verify_apk_signature(str(apk)):
+            raise ValueError(f"Invalid APK signature: {asset['tag']}")
+        identity = common.get_apk_id(str(apk))
+        abi = asset["abi"]
+        check_apk_identity(identity, common.apk_signer_fingerprint(str(apk)), asset["tag"], abi=abi)
+        _, code, version = identity
+        key = (version, code) if storky else version
+        check_immutable(pins, key, digest)
+        if code in codes or code <= latest.get(abi, 0):
+            raise ValueError(f"Repeated or non-increasing versionCode for {package}: {code}")
+        codes.add(code)
+        latest[abi] = code
+        apk = apk.rename(repo / f"{package}_{code}.apk")
+        os.utime(apk, (asset["published"], asset["published"]))
+        observed.add(key)
+        records.append({"tag": asset["tag"], "version_name": version, "version_code": code,
+                        "asset": asset["asset"], "source_url": asset["url"], "sha256": digest,
+                        "size": size, "signer_sha256": signer, **({"abi": abi} if abi else {})})
+    if not set(pins).issubset(observed):
+        raise ValueError(f"Previously approved/published releases disappeared: {package}")
+    return records
 
 
 def build(args):
@@ -214,7 +282,7 @@ def build(args):
 
     args.source_url = args.source_url.rstrip("/")
     args.repo_url = args.repo_url.rstrip("/")
-    api_url = source_api(args.source_type, args.source_url)
+    storky_url = storky_source(args.source_type)
     if not https_url(args.repo_url).path.endswith("/repo"):
         raise ValueError("Repository URL must end in /repo")
     output = args.output.resolve()
@@ -254,55 +322,27 @@ def build(args):
             common.config["apksigner"] = common.find_sdk_tools_cmd("apksigner")
             if not common.config["apksigner"]:
                 raise ValueError("Android SDK apksigner is required")
-            pins = previous_pins(args.repo_url, fingerprint, args.bootstrap, {"source_url": args.source_url})
+            pins, storky_pins = previous_pins(args.repo_url, fingerprint, args.bootstrap, {
+                "source_url": args.source_url, "storky_source": storky_url,
+            })
             seed = json.loads((ROOT / "approved-releases.json").read_text())
-            for version, digest in seed.items():
-                check_immutable(pins, version, digest)
-            pins.update(seed)
+            for known, approved in ((pins, seed), (storky_pins, STORKY_APPROVED)):
+                for key, digest in approved.items():
+                    check_immutable(known, key, digest)
+                known.update(approved)
             repo = work / "repo"
             repo.mkdir()
-            records = []
-            codes = {}
-            observed = set()
-            for asset in release_assets(fetch_releases(api_url)):
-                # Never use upstream-controlled filenames as paths.
-                apk = repo / asset["asset"]
-                source = https_url(asset["url"])
-                expected_source = https_url(args.source_url)
-                if source.netloc != expected_source.netloc or not source.path.startswith(expected_source.path + "/releases/download/"):
-                    raise ValueError("APK download URL is not owned by the selected source repository")
-                digest, size = download(asset["url"], apk)
-                if size != asset["size"] or (asset["digest"] and digest != asset["digest"]):
-                    raise ValueError(f"Release size/digest mismatch: {asset['tag']}")
-                check_immutable(pins, asset["tag"][1:], digest)
-                if not common.verify_apk_signature(str(apk)):
-                    raise ValueError(f"Invalid APK signature: {asset['tag']}")
-                identity = common.get_apk_id(str(apk))
-                check_apk_identity(identity, common.apk_signer_fingerprint(str(apk)), asset["tag"])
-                _, code, version = identity
-                check_immutable(codes, code, digest)
-                if code in codes:
-                    raise ValueError("Duplicate APK versionCode")
-                codes[code] = digest
-                apk = apk.rename(repo / f"{PACKAGE_ID}_{code}.apk")
-                # fdroid update --use-date-from-apk reads the file mtime; without this every
-                # daily rebuild would show all versions as added "now".
-                os.utime(apk, (asset["published"], asset["published"]))
-                observed.add(version)
-                records.append({"tag": asset["tag"], "version_name": version, "version_code": code,
-                                "asset": asset["asset"], "source_url": asset["url"], "sha256": digest,
-                                "size": size, "signer_sha256": SIGNER_SHA256})
-            if not set(pins).issubset(observed):
-                raise ValueError("Previously approved/published stable releases disappeared upstream")
-            if any(left["version_code"] >= right["version_code"] for left, right in zip(records, records[1:])):
-                raise ValueError("Stable release versionCodes are not increasing")
+            records = import_apks(common, repo, args.source_type, args.source_url, pins)
+            storky_records = import_apks(common, repo, args.source_type, storky_url, storky_pins, storky=True)
             metadata_dir = work / "metadata"
             metadata_dir.mkdir()
-            metadata = yaml.safe_load((ROOT / "metadata" / f"{PACKAGE_ID}.yml").read_text())
-            metadata.update(SourceCode=args.source_url, WebSite=args.source_url,
-                            IssueTracker=args.source_url + "/issues",
-                            CurrentVersion=records[-1]["version_name"], CurrentVersionCode=records[-1]["version_code"])
-            (metadata_dir / f"{PACKAGE_ID}.yml").write_text(yaml.safe_dump(metadata, sort_keys=False))
+            for package, source, versions in ((PACKAGE_ID, args.source_url, records),
+                                              (STORKY_ID, storky_url, storky_records)):
+                latest = max(versions, key=lambda release: release["version_code"])
+                metadata = yaml.safe_load((ROOT / "metadata" / f"{package}.yml").read_text())
+                metadata.update(SourceCode=source, WebSite=source, IssueTracker=source + "/issues",
+                                CurrentVersion=latest["version_name"], CurrentVersionCode=latest["version_code"])
+                (metadata_dir / f"{package}.yml").write_text(yaml.safe_dump(metadata, sort_keys=False))
             # fdroid update signs v1 plus v2 entry.jar, without touching APK signatures.
             # https://f-droid.org/en/docs/Setup_an_F-Droid_App_Repo/
             subprocess.run([sys.executable, "-m", "fdroidserver", "update", "--pretty", "--use-date-from-apk"], check=True)
@@ -311,11 +351,20 @@ def build(args):
                     raise ValueError(f"fdroidserver did not generate {required}")
             # Catch accidental filtering by metadata/signature policy before publishing.
             generated = json.loads((repo / "index-v2.json").read_text())
-            expected_hashes = {record["sha256"] for record in records}
-            if set(generated.get("packages", {})) != {PACKAGE_ID} or set(generated["packages"][PACKAGE_ID]["versions"]) != expected_hashes:
-                raise ValueError("Generated index does not contain all approved APKs")
+            packages = generated.get("packages", {})
+            expected = {PACKAGE_ID: records, STORKY_ID: storky_records}
+            if set(packages) != set(expected):
+                raise ValueError("Generated index is missing expected packages")
+            for package, versions in expected.items():
+                indexed = packages[package]["versions"]
+                if set(indexed) != {record["sha256"] for record in versions}:
+                    raise ValueError(f"Generated index does not contain all approved APKs: {package}")
+                for record in versions:
+                    if record.get("abi") and indexed[record["sha256"]]["manifest"].get("nativecode") != [record["abi"]]:
+                        raise ValueError(f"Generated index has wrong architecture for {record['asset']}")
             manifest = {"package": PACKAGE_ID, "source_type": args.source_type, "source_url": args.source_url,
-                        "repo_url": args.repo_url, "repo_fingerprint": fingerprint, "releases": records}
+                        "repo_url": args.repo_url, "repo_fingerprint": fingerprint, "releases": records,
+                        "storky": {"source_url": storky_url, "releases": storky_records}}
             (repo / "releases.json").write_text(json.dumps(manifest, indent=2) + "\n")
             (repo / "fingerprint.txt").write_text(fingerprint + "\n")
             site = work / "site"
@@ -324,19 +373,20 @@ def build(args):
             add_url = args.repo_url + "?fingerprint=" + fingerprint
             (site / "index.html").write_text(
                 '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-                '<title>TailMate F-Droid repository</title><h1>TailMate companion</h1>'
+                '<title>Independent F-Droid repository</title><h1>TailMate and Storky</h1>'
                 '<p>Independent, stable-only binary repository. Not the official F-Droid repository.</p>'
-                '<p>Optional companion: requires root and the separately installed TailMate module.</p>'
+                '<p>TailMate requires root and the separately installed module. Storky is an ISC Stork client and does not require root.</p>'
                 f'<p><a href="{html.escape(add_url, quote=True)}">Add repository to F-Droid</a></p>'
                 f'<p>Repository SHA-256 fingerprint: <code>{fingerprint}</code></p>'
-                f'<p><a href="{html.escape(args.source_url, quote=True)}">Source and release/build provenance</a> · '
+                f'<p><a href="{html.escape(args.source_url, quote=True)}">TailMate source</a> · '
+                f'<a href="{html.escape(storky_url, quote=True)}">Storky source</a> · '
                 '<a href="repo/releases.json">Imported release hashes</a></p></html>\n')
             if output.exists():
                 output.rmdir()  # It was checked empty; never replace an existing deployment.
             shutil.copytree(site, output)
         finally:
             os.chdir(old_cwd)
-    print(f"Built {len(records)} stable APKs in {output}; repository fingerprint {fingerprint}")
+    print(f"Built {len(records) + len(storky_records)} stable APKs in {output}; repository fingerprint {fingerprint}")
 
 
 def main():

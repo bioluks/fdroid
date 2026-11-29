@@ -1,7 +1,8 @@
-# TailMate F-Droid repository
+# Personal F-Droid repository
 
 Independent **stable-only binary repository** for the optional
-[TailMate Android companion](https://github.com/bioluks/TailMate).
+[TailMate Android companion](https://github.com/bioluks/TailMate) and
+[Storky](https://github.com/bioluks/storky), a non-root ISC Stork client.
 This repository is independently managed, not a fork or automatic mirror.
 
 ## Add to F-Droid
@@ -15,6 +16,9 @@ This repository is independently managed, not a fork or automatic mirror.
 - App signing-certificate SHA-256:
   `3e3238fa4a9ecbcfb5c4bb6b3e7166ad5af3b6e667b02b2015e3cc966d9cd089`
   (`CN=TailMate, O=Meriç Aşkın`, from 4.0.1)
+- Storky: `com.askingmeric.storky`; Android 7.0+; ARM64, ARMv7 and x86-64.
+- Storky APK signing-certificate SHA-256:
+  `d8397a18056b26686d2d8b1f3a08dce0a8b70f16998bc8d713c51844a8bace1b`
 
 The repository certificate authenticates indexes; the separate app certificate
 is the existing developer APK signer. APKs are never rebuilt or re-signed here.
@@ -44,13 +48,16 @@ source/configuration changes land on `main`, or via manual dispatch. It uses
    release signed with the TailMate key. 4.0.0 (previous key) was published
    briefly and is retired by exact hash (`RETIRED` in `update.py`);
    KernelSU-Tailscaled releases used another package and are not imported.
-2. Download the original companion APK, validate the supplied GitHub SHA-256
-   digest when present, its size, valid APK signature, package ID, pinned app
-   signer, matching version name and increasing version codes.
+   Storky uses plain `vMAJOR.MINOR.PATCH` tags and begins at `v0.1.0`.
+2. Download the original APKs and verify each digest when supplied, file size,
+   APK signature, package ID, developer certificate and version name. The
+   Storky version code increases separately for each of its three ABIs.
 3. Reject changed bytes for any approved/published version and disappearance
    of a previously published stable release. Hashes can be pre-approved in
    `approved-releases.json`; pins are read from the published manifest and authenticated against the signed v2 index using
    this repository's certificate fingerprint.
+   Storky’s first APK hashes are pinned in `STORKY_APPROVED`; the signed index
+   must account for every previously published variant.
 4. Stamp each APK with its release's publication time, so the client shows the
    real release date instead of the time of the latest daily rebuild.
 5. Generate signed F-Droid v1 (`index-v1.jar`) and v2 (`entry.jar` plus
